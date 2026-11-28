@@ -1,0 +1,74 @@
+# Changelog
+
+## 1.6.1
+
+- Kitchen tickets: a mat several recipes share now says "One Buy covers Hot Spices for all recipes"
+  instead of a list of recipes that got cut off (the Buy button's tooltip still names them).
+- A Buy that stocks a shared mat stamps every ticket it left with nothing to buy, not just the
+  one you clicked.
+- The order's profit at the bottom of each ticket is in the darker ink green and red, readable on
+  the paper.
+
+## 1.6.0
+
+- Ready for other players: a new character with no saved data sees what to do and nothing it
+  can't use.
+- A new character ticks recipes once it knows some (the classic money-makers if it knows them,
+  else everything it knows). Before, three high-level recipes were ticked on every new character
+  and showed in the Market even when it couldn't cook them.
+- With no cooking recipes and no cook set, the Market and Kitchen say how to start.
+- The bank's "Stow for the shift" button shows only on characters that cook ("Take back" always
+  shows while anything is stashed).
+- Master Chef is Burger Flipper's own setting (Settings or `/bf bonus`); it no longer reads
+  another addon's.
+- A new character out in the world gets their race's home city as the kitchen.
+- New README for players; the history moved here, developer notes to `tools/DEVELOPING.md`.
+
+## 1.5.0
+
+- Kitchens for Orgrimmar, Ironforge and Darnassus: all six old-world capitals.
+
+## 1.4.1
+
+- A Stormwind kitchen.
+
+## 1.4.0
+
+- A Thunder Bluff kitchen. The kitchen follows the city you're in (Settings > Kitchen: Where you
+  are, the default), found by map number, then zone name; or pick one to keep everywhere.
+
+## 1.3.1
+
+- Mail goes to the cook's full name: WoW Forever names have a surname, and mail to the first
+  name alone went nowhere. The surname comes from Settings, from a mail sent by hand, or from the
+  cook's login. A wrong name stops the sending with a message.
+
+## 1.3.0
+
+- Shopping on an alt: a character that isn't the cook prices and buys meat for the cook's recipes,
+  even with no Cooking.
+- The mail button sends the cook's vendor mats too, meat first.
+
+## 1.2.0 to 1.2.11
+
+- Profit counts when food sells, against what it cost to make (1.2.0); buying is stock, not a
+  loss. The books keep 120 days and all-time records.
+- Mats in your bags belong to no recipe: cook any ticket first; a mat several tickets use is
+  bought once (1.2.1, 1.2.5). Each Buy fits your bags as they are (1.2.8).
+- Cook beside Buy while a supplies vendor is open (1.2.2); the window stays open after it closes;
+  Cook all and `/bf cook` (1.2.6).
+- The big countdown board while cooking (1.2.7).
+- Stash for the shift fixes: the buttons show at once and only the character's bank tabs are used
+  (1.2.9, 1.2.10); everything but your hearthstone and your recipes' meat, mats and food goes in
+  (1.2.11).
+
+## 1.1.0 to 1.1.1
+
+- Stash for the shift: put what you don't need for cooking in the bank, take exactly that back.
+  A move counts only once the server confirms it.
+
+## 1.0.0 to 1.0.10
+
+- The first versions: Market, Kitchen, Recipes, the stove, the Undercity kitchen, purchase
+  batches, rulesets kept apart, the diagnostic log, the taint check, the item tooltip hook made
+  safe.

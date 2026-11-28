@@ -1,0 +1,12 @@
+{
+  "name": "burgerflipper-tools",
+  "private": true,
+  "description": "Burger Flipper's tests and build scripts (not part of the addon itself).",
+  "scripts": {
+    "test": "cd ../.. && node BurgerFlipper/tools/test/run-all.js",
+    "package": "node package.js"
+  },
+  "devDependencies": {
+    "fengari": "0.1.4"
+  }
+}

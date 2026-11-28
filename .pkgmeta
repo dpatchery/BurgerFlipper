@@ -1,0 +1,5 @@
+package-as: BurgerFlipper
+
+# Only the addon itself goes to players: tests and build scripts stay in the repository.
+ignore:
+  - tools

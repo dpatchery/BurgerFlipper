@@ -1,0 +1,44 @@
+## Interface: 16001, 16002
+## Title: Burger Flipper
+## Notes: Cook for profit: buy meat on the AH, buy the vendor mats, cook in bulk, sell the food to a vendor. One window, dressed as a shift in a capital city's kitchen. /bf
+## Version: 1.6.1
+## Category: Professions
+## SavedVariables: BurgerFlipperDB
+## IconTexture: Interface\AddOns\BurgerFlipper\Media\burger
+## AddonCompartmentFunc: BurgerFlipper_OnCompartmentClick
+## AddonCompartmentFuncOnEnter: BurgerFlipper_OnCompartmentEnter
+## AddonCompartmentFuncOnLeave: BurgerFlipper_OnCompartmentLeave
+
+Core.lua
+Util.lua
+Data\Cooking.lua
+Data\Builtins.lua
+Recipes.lua
+Prices.lua
+Profit.lua
+Ledger.lua
+Stock.lua
+Vendor.lua
+Stove.lua
+Shop.lua
+Themes\Themes.lua
+Themes\Undercity.lua
+Themes\ThunderBluff.lua
+Themes\Stormwind.lua
+Themes\Orgrimmar.lua
+Themes\Ironforge.lua
+Themes\Darnassus.lua
+UI\Widgets.lua
+UI\Fx.lua
+UI\Window.lua
+UI\Market.lua
+UI\Kitchen.lua
+UI\RecipesTab.lua
+UI\Shift.lua
+UI\Settings.lua
+UI\Tooltip.lua
+UI\Launchers.lua
+UI\Mail.lua
+UI\Bank.lua
+UI\Countdown.lua
+Commands.lua
