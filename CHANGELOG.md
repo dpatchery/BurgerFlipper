@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.2
+
+- The wages and Pay Book say "Cost of food sold" (what the food that sold cost to make) instead
+  of "That food cost", and "Spent on stock" (meat and mats you bought) now sits under In the
+  larder, not under Profit: buying stock isn't a loss. The larder rows read "Meat to cook" and
+  "Food to sell".
+
 ## 1.6.1
 
 - Kitchen tickets: a mat several recipes share now says "One Buy covers Hot Spices for all recipes"

@@ -222,17 +222,24 @@ function L.Text(label)
     .. ns.Paint(string.format("(sold %d for %s, cost %s)", t.sold, U.Money(t.revenue), U.Money(U.Round(t.cost))), "muted")
 end
 
--- The pantry: stock bought and cooked, waiting to be sold.
-local function PantryLines(tip)
+-- The pantry: what was spent on stock in the period, and the meat and food waiting now. The
+-- spending sits here, not under Profit: buying stock isn't a loss.
+local function PantryLines(tip, t, which)
   local p = ns.Stock and ns.Stock.Pantry()
-  if not p or (p.meatQty == 0 and p.foodQty == 0) then return end
+  local spent = t.meat + t.mats
+  local meatQty, foodQty = p and p.meatQty or 0, p and p.foodQty or 0
+  if spent <= 0 and meatQty == 0 and foodQty == 0 then return end
   tip:AddLine(" ")
   tip:AddLine(ns.Text("pantryHeading"), 1, 0.82, 0)
-  if p.meatQty > 0 then
-    tip:AddDoubleLine(string.format("Meat bought: %d", p.meatQty), U.Money(U.Round(p.meatCost)), 0.85, 0.85, 0.85, 1, 1, 1)
+  if spent > 0 then
+    tip:AddDoubleLine((which == "today") and "Spent on stock today" or "Spent on stock", U.Money(U.Round(spent)),
+      0.85, 0.85, 0.85, 1, 1, 1)
   end
-  if p.foodQty > 0 then
-    tip:AddDoubleLine(string.format("Food cooked: %d (cost %s)", U.Round(p.foodQty), U.Money(U.Round(p.foodCost))),
+  if meatQty > 0 then
+    tip:AddDoubleLine(string.format("Meat to cook: %d", meatQty), U.Money(U.Round(p.meatCost)), 0.85, 0.85, 0.85, 1, 1, 1)
+  end
+  if foodQty > 0 then
+    tip:AddDoubleLine(string.format("Food to sell: %d (cost %s)", U.Round(foodQty), U.Money(U.Round(p.foodCost))),
       ns.Signed(p.foodValue - p.foodCost) .. " to come", 0.85, 0.85, 0.85, 1, 1, 1)
   end
 end
@@ -252,15 +259,12 @@ function L.Tooltip(owner, which)
   if #keys == 0 then GameTooltip:AddLine(ns.Text("scoreEmpty"), 0.7, 0.7, 0.7) end
   if t.sold > 0 then
     GameTooltip:AddDoubleLine("Vendors paid", U.Money(t.revenue), 0.8, 0.8, 0.8, 1, 1, 1)
-    GameTooltip:AddDoubleLine("That food cost (meat, mats)", "-" .. U.Money(U.Round(t.cost)), 0.8, 0.8, 0.8, 1, 1, 1)
+    GameTooltip:AddDoubleLine("Cost of food sold", "-" .. U.Money(U.Round(t.cost)), 0.8, 0.8, 0.8, 1, 1, 1)
     GameTooltip:AddDoubleLine("Profit", ns.Signed(t.profit), 1, 0.82, 0, 1, 1, 1)
   end
   if t.perHour then GameTooltip:AddDoubleLine("At the stove", ns.Signed(t.perHour, true) .. "/h", 0.8, 0.8, 0.8, 1, 1, 1) end
   if t.orders > 0 then GameTooltip:AddDoubleLine(ns.Text("ordersLabel"), tostring(t.orders), 0.8, 0.8, 0.8, 1, 1, 1) end
-  if t.meat + t.mats > 0 then
-    GameTooltip:AddDoubleLine("Stock bought (meat, mats)", U.Money(U.Round(t.meat + t.mats)), 0.6, 0.6, 0.6, 0.8, 0.8, 0.8)
-  end
-  PantryLines(GameTooltip)
+  PantryLines(GameTooltip, t, which or "today")
   GameTooltip:AddLine(ns.Text("scoreNote"), 0.6, 0.6, 0.6, true)
   GameTooltip:Show()
 end

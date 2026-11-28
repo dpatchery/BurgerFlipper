@@ -155,6 +155,15 @@ E.Advance(1)
 check(ns.S.ledgerPeriod == "all" and #E.FindText("Service record, per recipe: All time") > 0, "all time picked")
 check(#E.FindText("Jungle Stew") > 0, "the stew's row")
 check(#E.FindText("In the larder") > 0, "the larder")
+check(#E.FindText("^Cost of food sold$") > 0 and #E.FindText("^Spent on stock$") > 0, "the panel's cost and spending rows")
+check(#E.FindText("That food cost") == 0 and #E.FindText("Stock bought") == 0, "the old names are gone")
+-- the wages tooltip: spending sits in the larder section, after Profit
+ns.L.Tooltip(UIParent, "all")
+local tip = E.TipText()
+local atProfit, atLarder, atSpent = tip:find("\nProfit"), tip:find("In the larder"), tip:find("Spent on stock")
+check(tip:find("Cost of food sold") and atProfit and atLarder and atSpent and atSpent > atLarder and atLarder > atProfit,
+  "the tooltip: cost of food sold, then profit, then spending under the larder:\n" .. tip)
+check(not tip:find("Stock bought") and not tip:find("That food cost"), "the tooltip drops the old names")
 check(#E.FindText("~") == 0 and #E.FindText("1%.2%.0") == 0, "no ~ marks or talk of old versions on the tab")
 E.NoErrors("the tab")
 
