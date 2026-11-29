@@ -1,7 +1,7 @@
 ## Interface: 16001, 16002
 ## Title: Burger Flipper
 ## Notes: Cook for profit: buy meat on the AH, buy the vendor mats, cook in bulk, sell the food to a vendor. One window, dressed as a shift in a capital city's kitchen. /bf
-## Version: 1.6.2
+## Version: 1.6.3
 ## Category: Professions
 ## SavedVariables: BurgerFlipperDB
 ## IconTexture: Interface\AddOns\BurgerFlipper\Media\burger

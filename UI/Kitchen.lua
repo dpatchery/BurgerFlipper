@@ -340,6 +340,22 @@ local function OrderProfit(e)
 end
 UI.OrderProfit = OrderProfit
 
+-- How long the ticket's order takes at the stove, in whole seconds: the crafts it can cook
+-- times the seconds a craft (measured, or the guess until a run is timed).
+local function CookSeconds(e)
+  if e.delivered or e.selling or (e.cookable or 0) <= 0 then return 0 end
+  return math.floor(e.cookable * (e.d.secs or 0) + 0.5)
+end
+UI.CookSeconds = CookSeconds
+
+-- Every active ticket's cook time added up.
+local function TotalCookSeconds(plan)
+  local total = 0
+  for _, e in ipairs(plan or {}) do total = total + CookSeconds(e) end
+  return total
+end
+UI.TotalCookSeconds = TotalCookSeconds
+
 local function MakeTicket(parent)
   local t = UI.Paper(parent, TICKET_W, TICKET_H)
   t:EnableMouse(true)
@@ -499,8 +515,11 @@ local function FillTicket(t, e)
   if e.delivered or e.selling then return FillDelivered(t, e) end
   t.autoBuy:Show()
   t.autoSell:Show()
+  local secs = CookSeconds(e)
+  local timing = secs > 0 and string.format("%.1fs x %d = %ds", d.secs, e.cookable, secs)
+    or string.format("%.1fs each", d.secs or 0)
   if d.profit then
-    t.sub:SetText(string.format("%s a craft  -  %.1fs each", (d.profit >= 0 and "+" or "-") .. U.Money(math.abs(U.Round(d.profit))), d.secs))
+    t.sub:SetText((d.profit >= 0 and "+" or "-") .. U.Money(math.abs(U.Round(d.profit))) .. " a craft  -  " .. timing)
   else
     t.sub:SetText("no price yet: check the Market tab")
   end
@@ -678,6 +697,10 @@ UI.AddTab("kitchen", 2, function(panel)
   end
   tab.more = UI.Text(panel, "tiny", "muted", "RIGHT")
   tab.more:SetPoint("BOTTOMRIGHT", area, "BOTTOMRIGHT", -4, -2)
+  tab.total = UI.Text(panel, "tiny", "muted")
+  tab.total:SetPoint("BOTTOMLEFT", area, "BOTTOMLEFT", 4, -2)
+  UI.Tip(tab.total, "Cook time for every ticket's order: the crafts each can cook times its seconds a craft. "
+    .. "Your own timed runs replace the guess.")
   area:SetScript("OnMouseWheel", ns.Wrap(function(_, delta)
     tab.offset = tab.offset - delta * 2
     tab:Layout()
@@ -712,6 +735,13 @@ UI.AddTab("kitchen", 2, function(panel)
     end
     local hidden = #list - 4
     self.more:SetText(hidden > 0 and string.format("%d more: scroll", hidden) or "")
+    local total, n = 0, 0
+    for _, e in ipairs(list) do
+      local s = CookSeconds(e)
+      if s > 0 then total, n = total + s, n + 1 end
+    end
+    self.total:SetText(n > 1 and string.format("Cook time, all %d tickets: %ds", n, total)
+      or (n == 1 and string.format("Cook time: %ds", total)) or "")
   end
 
   function tab:Refresh()
@@ -763,9 +793,15 @@ UI.AddTab("kitchen", 2, function(panel)
         if #list == 0 then
           GameTooltip:AddLine("Nothing to cook with what's in your bags.", 1, 1, 1, true)
         end
+        local total = 0
         for i, c in ipairs(list) do
-          GameTooltip:AddDoubleLine((i == 1 and "Next: " or "Then: ") .. c.recipe.name, tostring(c.n), 1, 1, 1, 1, 1, 1)
+          local each = F.SecondsPerCraft(c.recipe)
+          local s = math.floor(c.n * each + 0.5)
+          total = total + s
+          GameTooltip:AddDoubleLine((i == 1 and "Next: " or "Then: ") .. c.recipe.name, string.format("%d  (%ds)", c.n, s),
+            1, 1, 1, 1, 1, 1)
         end
+        if #list > 1 then GameTooltip:AddDoubleLine("All", total .. "s", 1, 0.82, 0, 1, 1, 1) end
         GameTooltip:AddLine("The game starts a craft only from your own click, so each dish takes one click: "
           .. "this button cooks the next ticket every time. /bf cook does the same (put it in a macro).", 0.7, 0.7, 0.7, true)
         if not R.cookingOpen then

@@ -182,6 +182,23 @@ check(t.buy.text.width <= 268 - 50 - (t.buy.value:GetStringWidth() + 8) and t.bu
   "the buy text stops before its value: width " .. tostring(t.buy.text.width))
 check(t.buy.button.active and t.sell.button.active, "buttons ready")
 check(foot.buttons[1].shown and foot.buttons[1].active, "Do all ready")
+-- cook time: the ticket's order in seconds, and every ticket's added up
+do
+  local e = t.e
+  local secs = math.floor(e.cookable * e.d.secs + 0.5)
+  check(e.cookable > 0 and UI.CookSeconds(e) == secs, "the order's cook time: " .. tostring(UI.CookSeconds(e)))
+  local want = string.format("%.1fs x %d = %ds", e.d.secs, e.cookable, secs)
+  check(strip(t.sub.text):find(want, 1, true), "the ticket says " .. want .. ": " .. strip(t.sub.text))
+  local n, total = 0, 0
+  for _, p in ipairs(kitchen.plan) do
+    local s = UI.CookSeconds(p)
+    if s > 0 then n, total = n + 1, total + s end
+  end
+  check(total == UI.TotalCookSeconds(kitchen.plan), "the total adds every ticket")
+  local wantTotal = n > 1 and string.format("Cook time, all %d tickets: %ds", n, total) or string.format("Cook time: %ds", total)
+  check(strip(kitchen.total.text) == wantTotal, "the total: " .. strip(kitchen.total.text))
+  check(UI.CookSeconds({ recipe = stew, d = e.d, cookable = 0 }) == 0, "nothing to cook: no time")
+end
 -- Sell: the celebration
 t.sell.button.scripts.OnClick(t.sell.button)
 E.Advance(1)

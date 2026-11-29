@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.3
+
+- Each Kitchen ticket shows its order's cook time in seconds ("3.3s x 30 = 99s"), and the bottom
+  of the Kitchen shows the total for all tickets. The Cook all tooltip lists each dish's seconds
+  too. Seconds a craft come from your own timed runs (a guess until a recipe has been timed).
+
 ## 1.6.2
 
 - The wages and Pay Book say "Cost of food sold" (what the food that sold cost to make) instead
