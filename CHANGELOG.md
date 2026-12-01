@@ -1,5 +1,43 @@
 # Changelog
 
+## 1.6.4
+
+- Shift-click Cook all: each dish's cook time, plus 10 seconds and rounded up to the next 10
+  ("890, 70, 630, 320"), in a box with the text selected. Ctrl+C copies it and closes the box
+  (an addon can't write the clipboard itself).
+- The Kitchen's total cook time is in minutes and sits beside the Cook all button (it overlapped
+  the stove below the tickets); the Cook all tooltip's total is in minutes too.
+- Bag space no longer counts empty slots in quivers, ammo pouches or soul bags: they can't hold
+  food or mats, so tickets planned buys that didn't fit.
+- Do all no longer fills the bags past the slots kept free. It planned the next ticket's buy
+  while the last one's purchases were still on their way, and their slots still read as empty.
+  The log's "planned again" line now gives the bag slots it counted.
+- Vendor purchases go in the books as they reach your bags, not when they're sent. What the vendor
+  refuses (bags full) costs nothing and is no longer booked; the log says how many never arrived.
+- A ticket's shared-mat note is shorter ("307 more Hot Spices to cook Hot Wolf Ribs too"), as it
+  was cut off. If it still won't fit, a shorter form is used; hover it for the whole sentence.
+- What you paid for meat is no longer lost when you take it out of the mail. The meat left the
+  mailbox a moment before it showed in the bags, and the batches were trimmed in that gap for
+  good (priced at the AH after). Batches are now only trimmed with the mailbox and bank closed
+  and the bags settled for a few seconds.
+- A stock history in the saved variables (stockLog): meat bought, cooked, mailed, arrived and
+  trimmed, kept apart from the log.
+- Pay Book: "Spent on stock" moved up beside Cooked and Requisitions filled, out of "In the
+  larder": it's what you bought in the period, not what the larder's stock cost. The wages
+  tooltip puts it after Profit too.
+- Text that was cut off: the Pay Book's Sold column (5 digits), the footer line on the Pay Book
+  and Settings (it stopped where a hidden button would be), and the wages line at the bottom
+  (it now runs to the Master Chef note, and shortens to "(546 sold)" if it still won't fit).
+- The Market no longer flashes "sold out just now" while you buy meat. Right after a purchase
+  the AH empties the item's results and fills them again a moment later; empty results are now
+  read again 2 seconds later (longer while the AH says they're still coming in) before an item
+  is called sold out.
+- AH lookups go in order of what each meat earned in the last 7 days (the Pay Book's profit of
+  the recipes that use it), so the prices that matter most come in first. Meat with no sales
+  keeps its order, and meat that lost money goes last.
+- The log keeps 1500 lines (was 600), and no longer lists vendor prices or each vendor purchase
+  of mats, which filled it within a day.
+
 ## 1.6.3
 
 - Each Kitchen ticket shows its order's cook time in seconds ("3.3s x 30 = 99s"), and the bottom

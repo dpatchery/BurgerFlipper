@@ -116,12 +116,12 @@ check(has("DEBUG price 12202: cheapest 40"), "debug lines with it on")
 SlashCmdList.BURGERFLIPPER("debug")
 E.CloseAH()
 
--- /bf log shows the end; it's capped at 600 lines
+-- /bf log shows the end; it's capped at 1500 lines
 E.printed = {}
 SlashCmdList.BURGERFLIPPER("log 5")
 check(E.printed[1]:find("last 5 of") and #E.printed == 6, "/bf log 5")
-for i = 1, 700 do ns.Log("info", "filler %d", i) end
-check(#log == 600 and log[600]:find("filler 700"), "capped at 600, newest last")
+for i = 1, 1600 do ns.Log("info", "filler %d", i) end
+check(#log == 1500 and log[1500]:find("filler 1600"), "capped at 1500, newest last")
 -- secret values and bad formats don't break it
 ns.Log("info", "%d things", "not a number")
 check(log[#log]:find("things"), "a bad format still logs")

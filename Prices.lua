@@ -241,17 +241,45 @@ function P.NextLookup()
   send()
 end
 
+-- What each item earned in the last 7 days: the Pay Book's profit of every recipe that uses it.
+function P.WeekProfit()
+  local week, out = ns.L.Period("week"), {}
+  for key, rec in pairs(week.r) do
+    local r = R.Get(key)
+    if r and rec.profit and rec.profit ~= 0 then
+      for _, g in ipairs(r.reagents or {}) do out[g[1]] = (out[g[1]] or 0) + rec.profit end
+    end
+  end
+  return out
+end
+
+-- Most profitable first (the last 7 days), so the prices that matter most come in first; items
+-- with the same profit keep their order.
+function P.Order(ids)
+  local ok, earned = pcall(P.WeekProfit)
+  if not ok then ns.Log("warn", "lookup order: %s", tostring(earned)); return ids end
+  local at = {}
+  for i, id in ipairs(ids) do at[id] = at[id] or i end
+  table.sort(ids, function(a, b)
+    local pa, pb = earned[a] or 0, earned[b] or 0
+    if pa ~= pb then return pa > pb end
+    return at[a] < at[b]
+  end)
+  return ids
+end
+
 -- Looks up these items (default: the meat of every recipe you flip).
 function P.Check(ids)
   if not P.ahOpen then ns.Print("open the auction house first."); return false end
   ids = ids or P.Tracked()
   if #ids == 0 then return false end
-  ns.Log("info", "AH lookups queued: %s", table.concat(ids, ", "))
   local queued = {}
   for _, id in ipairs(queue) do queued[id] = true end
   for _, id in ipairs(ids) do
     if not queued[id] and id ~= current then queue[#queue + 1] = id; queued[id] = true end
   end
+  P.Order(queue)
+  ns.Log("info", "AH lookups queued: %s (most profitable first)", table.concat(queue, ", "))
   P.NextLookup()
   return true
 end
@@ -298,17 +326,52 @@ ns.On("AUCTION_HOUSE_BROWSE_RESULTS_ADDED", function(_, added)
   ReadBrowse(added)
 end)
 
+-- Sold out only if it truly is (1.6.4). Right after you buy, the AH empties the item's results
+-- and fills them again a moment later: taken at its word, the Market said "sold out just now"
+-- until the new price came. So empty results are read again a little later (and again while the
+-- AH says they're still coming in) before anything is called sold out; listings in between
+-- cancel it.
+local RECHECK, RECHECKS = 2, 3
+local noneCheck = {}   -- [itemID] = token of the pending re-read
+local function Listed(list)
+  for _, a in ipairs(list) do if a.qty > 0 then return true end end
+  return false
+end
+local function Complete(id, commodity)
+  if commodity and AH.HasFullCommoditySearchResults then
+    local ok, full = pcall(AH.HasFullCommoditySearchResults, id)
+    if ok and full == false then return false end
+  end
+  return true
+end
+local function Results(id, list, reread, commodity)
+  noneCheck[id] = (noneCheck[id] or 0) + 1
+  if Listed(list) then return P.Record(id, list) end
+  local mine, tries = noneCheck[id], 0
+  ns.Log("debug", "price %d: no listings in the results; reading them again in %ds", id, RECHECK)
+  local function again()
+    if noneCheck[id] ~= mine or not P.ahOpen then return end
+    tries = tries + 1
+    local l = reread()
+    if Listed(l) then return P.Record(id, l) end
+    if not Complete(id, commodity) and tries < RECHECKS then return ns.After(RECHECK, again) end
+    P.Record(id, l)
+  end
+  ns.After(RECHECK, again)
+end
+P.Results = Results
+
 -- Ours, or a search you made yourself (any buy screen): either way, note the price.
 ns.On("COMMODITY_SEARCH_RESULTS_UPDATED", function(_, itemID)
   if type(itemID) ~= "number" or not P.Watched()[itemID] then return end
-  P.Record(itemID, P.ReadCommodity(itemID))
+  Results(itemID, P.ReadCommodity(itemID), function() return P.ReadCommodity(itemID) end, true)
   if current == itemID then Finish(itemID) end
 end)
 
 ns.On("ITEM_SEARCH_RESULTS_UPDATED", function(_, itemKey)
   local id = type(itemKey) == "table" and itemKey.itemID
   if not id or not P.Watched()[id] then return end
-  P.Record(id, ReadItems(itemKey))
+  Results(id, ReadItems(itemKey), function() return ReadItems(itemKey) end, false)
   if current == id then Finish(id) end
 end)
 

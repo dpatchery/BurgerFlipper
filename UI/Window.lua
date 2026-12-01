@@ -296,12 +296,19 @@ local function Build()
     b:Hide()
     foot.buttons[i] = b
   end
+  foot.note = CreateFrame("Frame", nil, foot)
+  foot.note:SetPoint("RIGHT", foot.buttons[2], "LEFT", -8, 0)
+  foot.note:SetSize(1, 18)
+  foot.note:EnableMouse(true)
+  foot.note.text = UI.Text(foot.note, "small", "muted", "RIGHT")
+  foot.note.text:SetPoint("RIGHT", 0, 0)
+  foot.note:Hide()
   foot.status = UI.Text(foot, "small", "text")
   foot.status:SetPoint("TOPLEFT", 2, -9)
   foot.status:SetPoint("RIGHT", foot.buttons[2], "LEFT", -8, 0)
   local session = CreateFrame("Frame", nil, foot)
   session:SetPoint("BOTTOMLEFT", 2, 2)
-  session:SetSize(420, 18)
+  session:SetSize(420, 18)          -- (its right edge is the Master Chef note's left: see below)
   session:EnableMouse(true)
   session.text = UI.Text(session, "small", "text")
   session.text:SetPoint("LEFT", 0, 0)
@@ -314,6 +321,7 @@ local function Build()
   foot.chef:SetPoint("BOTTOMRIGHT", 0, 2)
   foot.chef.text = UI.Text(foot.chef, "tiny", "muted", "RIGHT")
   foot.chef.text:SetAllPoints()
+  session:SetPoint("RIGHT", foot.chef, "LEFT", -12, 0)
   foot.chef:SetScript("OnClick", ns.Wrap(function() UI.ShowTab("settings") end))
   UI.Tip(foot.chef, function()
     local b, from = F.Bonus()
@@ -389,17 +397,53 @@ end
 -- Footer: tabs set it on each refresh.
 
 -- i: 1 (right) or 2. opts: { label, style, onClick, active, tip }
+local FitFooter
 function UI.FooterButton(i, opts)
   local b = frame.foot.buttons[i]
-  if not opts then b:Hide(); return end
+  if not opts then b:Hide(); FitFooter(); return end
   b:SetLabel(opts.label)
   b:SetStyle(opts.style or "primary")
   b:SetActive(opts.active ~= false)
   b:SetWidth(opts.width or 130)
   b:SetScript("OnClick", nil)
-  UI.OnClick(b, opts.onClick)
+  UI.OnClick(b, function(self, ...)
+    if opts.onShiftClick and IsShiftKeyDown and IsShiftKeyDown() then return opts.onShiftClick(self, ...) end
+    return opts.onClick(self, ...)
+  end)
   UI.Tip(b, opts.tip)
   b:Show()
+  FitFooter()
+end
+
+-- The status line runs to the note, else the leftmost button shown, else the footer's edge.
+-- (It stopped at the second button even when that was hidden: the Pay Book's and Settings'
+-- lines were cut off with half the footer empty.)
+FitFooter = function()
+  local foot = frame.foot
+  local b1, b2, n = foot.buttons[1], foot.buttons[2], foot.note
+  local button = (b2:IsShown() and b2) or (b1:IsShown() and b1) or nil
+  n:ClearAllPoints()
+  if button then n:SetPoint("RIGHT", button, "LEFT", -8, 0) else n:SetPoint("RIGHT", foot, "RIGHT", -2, 0) end
+  local right = (n:IsShown() and n) or button
+  foot.status:ClearAllPoints()
+  foot.status:SetPoint("TOPLEFT", 2, -9)
+  if right then foot.status:SetPoint("RIGHT", right, "LEFT", -10, 0)
+  else foot.status:SetPoint("RIGHT", foot, "RIGHT", -2, 0) end
+end
+UI.FitFooter = FitFooter
+
+-- A short note beside the footer buttons (the Kitchen's cook time); nil clears it.
+function UI.FooterNote(text, tip)
+  local n = frame.foot.note
+  if not text or text == "" then
+    n:Hide()
+  else
+    n.text:SetText(text)
+    n:SetWidth((n.text:GetStringWidth() or 60) + 2)
+    UI.Tip(n, tip)
+    n:Show()
+  end
+  FitFooter()
 end
 
 function UI.FooterStatus(text, color)
@@ -436,10 +480,17 @@ local function DoRefresh()
   f.nextHint:SetText(UI.NextShort(state))
   for i = 1, 2 do f.foot.buttons[i]:Hide() end
   UI.FooterStatus("")
-  f.foot.session.text:SetText(L.Text())
+  UI.FooterNote(nil)
   local b, from = F.Bonus()
-  f.foot.chef.text:SetText(string.format("Master Chef %s%%%s", U.Num(b),
+  local chef = f.foot.chef
+  chef.text:SetText(string.format("Master Chef %s%%%s", U.Num(b),
     from == "cook" and (" (" .. tostring(ns.Stock.Cook()) .. "'s)") or ""))
+  chef:SetWidth((chef.text:GetStringWidth() or 120) + 4)
+  -- the wages line: the short form when the whole of it won't fit (hover it for all of it)
+  local st = f.foot.session.text
+  st:SetText(L.Text())
+  local room = f.foot.session:GetWidth() or 0
+  if room > 0 and (st:GetStringWidth() or 0) > room then st:SetText(L.Text(nil, true)) end
   local t = UI.current and UI.tabs[UI.current]
   if t and t.obj then
     if t.obj.Refresh then ns.Safe(t.obj.Refresh, t.obj) end

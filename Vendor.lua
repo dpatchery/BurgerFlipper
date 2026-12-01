@@ -40,32 +40,75 @@ end
 -- right after a buy (Do all goes ticket by ticket; or two quick Buy clicks) sees the mats
 -- missing still and buys them again: 1.2.1-1.2.4 bought a mat 4 tickets share 4 times over.
 
-function V.Owned(id)
-  local n = U.Count(id)
+--
+-- A purchase goes in the books only as it reaches the bags (1.6.4). The vendor refuses what
+-- doesn't fit (bags full) and takes no gold for it, so booking it when sent counted mats never
+-- bought. Arrivals are what the bags gain: cooking or banking the same mat meanwhile only lowers
+-- the count, so it isn't mistaken for a purchase that failed.
+
+-- inTransit[id] = { qty = bought, arrived = landed so far, last = the bag count last seen,
+--   t = time of the latest purchase, unit = copper each }
+local function Settle(id)
   local p = inTransit[id]
-  if not p then return n end
-  if n >= p.base + p.qty then
+  if not p then return end
+  local n = U.Count(id)
+  if n > p.last then
+    local got = math.min(n - p.last, p.qty - p.arrived)
+    if got > 0 then
+      p.arrived = p.arrived + got
+      L.Spent("mats", id, got, got * p.unit)
+    end
+  end
+  p.last = n
+  if p.arrived >= p.qty then
     inTransit[id] = nil
   elseif GetTime() - p.t > TRANSIT then
-    ns.Log("warn", "bought %d %s, but the bags show %d of the %d expected after %ds: counting the bags",
-      p.qty, U.ItemName(id), n, p.base + p.qty, TRANSIT)
+    ns.Log("warn", "bought %d %s, but only %d reached the bags after %ds (bags full?): the other %d not booked",
+      p.qty, U.ItemName(id), p.arrived, TRANSIT, p.qty - p.arrived)
     inTransit[id] = nil
+  end
+end
+
+function V.Owned(id)
+  Settle(id)
+  local p = inTransit[id]
+  local n = U.Count(id)
+  return p and (n + p.qty - p.arrived) or n
+end
+
+-- before: what the bags held just before this purchase (the first of a job starts the count)
+local function Bought(id, q, before, unit)
+  local p = inTransit[id]
+  if p then p.qty, p.t, p.unit = p.qty + q, GetTime(), unit
   else
-    return p.base + p.qty
+    p = { qty = q, arrived = 0, last = before, t = GetTime(), unit = unit }
+    inTransit[id] = p
+  end
+  Settle(id)                                   -- (already there, if the client was quick)
+  ns.After(TRANSIT + 0.5, Settle, id)          -- what never arrives is let go, even with no bag change
+end
+
+-- The bag slots purchases still on their way will take. Those slots read as empty until the items
+-- land, so without this a plan made right after a buy (Do all's next ticket) counted them as room
+-- and filled the bags past the slots kept free (before 1.6.4).
+function V.TransitSlots()
+  local ids, n = {}, 0
+  for id in pairs(inTransit) do ids[#ids + 1] = id end
+  for _, id in ipairs(ids) do
+    local owned, have = V.Owned(id), U.Count(id)
+    if owned > have then
+      local st = U.ItemStack(id)
+      n = n + math.ceil(owned / st) - math.ceil(have / st)
+    end
   end
   return n
 end
 
--- before: what the bags held just before this purchase (the first of a job sets the base)
-local function Bought(id, q, before)
-  local p = inTransit[id]
-  if p then p.qty, p.t = p.qty + q, GetTime()
-  else inTransit[id] = { qty = q, base = before, t = GetTime() } end
-end
-
 -- once the bags have it, it's simply in the bags (so cooking it right away isn't miscounted)
 ns.On("BAG_UPDATE_DELAYED", function()
-  for id in pairs(inTransit) do V.Owned(id) end
+  local ids = {}
+  for id in pairs(inTransit) do ids[#ids + 1] = id end
+  for _, id in ipairs(ids) do Settle(id) end
 end)
 
 ---------------------------------------------------------------------------
@@ -218,7 +261,10 @@ function V.Plan()
   -- free slots as they are. Whichever you press first gets the room, and the plan is made again
   -- once the bags change. (Before, the most profitable ticket claimed the room first and the next
   -- said "Only 0 of 268: not enough bag space" with the bags half empty.)
-  local free = math.max(0, U.FreeSlots() - (ns.S.keepSlots or 1))
+  -- Slots still to be filled by purchases on their way aren't room.
+  local empty, coming, keep = U.FreeSlots(), V.TransitSlots(), ns.S.keepSlots or 1
+  local free = math.max(0, empty - coming - keep)
+  V.lastRoom = string.format("%d empty, %d for purchases on their way, %d kept free: room %d", empty, coming, keep, free)
   local function Slots(qtys)        -- { [id] = qty } -> the slots those take beyond your stacks
     local n = 0
     for id, q in pairs(qtys) do
@@ -361,8 +407,7 @@ function V.Buy(e, onDone)
         ns.Log("debug", "BuyMerchantItem(%d%s) for %s", index, bundleBuy and "" or (", " .. q), U.ItemName(id))
         local before = U.Count(id)
         if bundleBuy then BuyMerchantItem(index) else BuyMerchantItem(index, q) end
-        Bought(id, q, before)
-        L.Spent("mats", id, q, q * unit)
+        Bought(id, q, before, unit)          -- booked as it reaches the bags
         j.done = j.done + q
       end
       total = total + q
@@ -434,7 +479,8 @@ function V.DoAll(list)
       for _, e in ipairs(V.Plan()) do if e.recipe == a.e.recipe then fresh = e end end
       local parts = {}
       for _, it in ipairs(fresh and fresh.buy and fresh.buy.items or {}) do parts[#parts + 1] = it.qty .. " " .. U.ItemName(it.id) end
-      ns.Log("info", "do all: %s, planned again: %s", a.e.recipe.name, #parts > 0 and table.concat(parts, ", ") or "nothing left to buy")
+      ns.Log("info", "do all: %s, planned again (bag slots: %s): %s", a.e.recipe.name, V.lastRoom or "?",
+        #parts > 0 and table.concat(parts, ", ") or "nothing left to buy")
       if not (fresh and V.Buy(fresh, nextAction)) then nextAction() end
     end
   end
@@ -492,12 +538,11 @@ ns.On("MERCHANT_SHOW", function()
         if sells[g[1]] and P.IsVendorItem(g[1]) then supplies = true end
       end
     end
-    local found = {}
-    for id, s in pairs(sells) do
-      if Reagents()[id] then found[#found + 1] = string.format("%s %.2fc%s", U.ItemName(id), s.unit, s.bundle > 1 and (" x" .. s.bundle) or "") end
-    end
-    ns.Log("info", "vendor open: %d items for sale, supplies for your recipes: %s, cooking reagents: %s (C_MerchantFrame.GetItemInfo=%s)",
-      GetMerchantNumItems and GetMerchantNumItems() or -1, tostring(supplies), #found > 0 and table.concat(found, ", ") or "none",
+    -- (the prices aren't logged: they only change with reputation, and filled the log)
+    local found = 0
+    for id in pairs(sells) do if Reagents()[id] then found = found + 1 end end
+    ns.Log("info", "vendor open: %d items for sale, supplies for your recipes: %s, %d cooking reagents (C_MerchantFrame.GetItemInfo=%s)",
+      GetMerchantNumItems and GetMerchantNumItems() or -1, tostring(supplies), found,
       tostring(C_MerchantFrame and C_MerchantFrame.GetItemInfo ~= nil))
   else
     ns.Log("warn", "vendor scan failed: %s", tostring(sells))

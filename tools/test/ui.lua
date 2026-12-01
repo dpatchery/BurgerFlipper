@@ -27,7 +27,7 @@ local special = false
 for _, n in ipairs(UISpecialFrames) do if n == "BurgerFlipperFrame" then special = true end end
 check(special, "Escape closes it (UISpecialFrames)")
 check(_G.BurgerFlipperAHButton and _G.BurgerFlipperAHButton.shown, "burger button on the AH")
-E.Advance(5)
+E.Advance(7)   -- (an empty result is read again 2s later before it counts as sold out)
 E.NoErrors("opening")
 
 -- the title and the station strip, in the Undercity theme
@@ -195,8 +195,11 @@ do
     if s > 0 then n, total = n + 1, total + s end
   end
   check(total == UI.TotalCookSeconds(kitchen.plan), "the total adds every ticket")
-  local wantTotal = n > 1 and string.format("Cook time, all %d tickets: %ds", n, total) or string.format("Cook time: %ds", total)
-  check(strip(kitchen.total.text) == wantTotal, "the total: " .. strip(kitchen.total.text))
+  local mins = math.ceil(total / 60) .. " min"
+  check(foot.note:IsVisible() and strip(foot.note.text.text) == "Cook time: " .. mins, "the total beside Cook all: " .. strip(foot.note.text.text))
+  check(foot.note.points[1][2] == foot.buttons[2] and foot.status.points[#foot.status.points][2] == foot.note,
+    "the note sits against Cook all; the status line stops before it")
+  check(kitchen.total == nil, "no total between the tickets and the stove")
   check(UI.CookSeconds({ recipe = stew, d = e.d, cookable = 0 }) == 0, "nothing to cook: no time")
 end
 -- Sell: the celebration
@@ -380,6 +383,32 @@ E.Fire("TRADE_SKILL_SHOW")
 E.Advance(1)
 local cookAll = foot.buttons[2]
 check(cookAll.shown and cookAll.active and strip(cookAll.label.text) == "Cook all (2)", "Cook all (2): " .. strip(cookAll.label.text))
+-- shift-click: each dish's cook time, +10s and rounded up to 10s, in a box to copy; no cooking
+check(UI.PadSeconds(876) == 890 and UI.PadSeconds(59) == 70 and UI.PadSeconds(618) == 630 and UI.PadSeconds(303) == 320
+  and UI.PadSeconds(870) == 880, "+10, rounded up to 10")
+check(UI.CookMinutes(5752) == "96 min" and UI.CookMinutes(60) == "1 min" and UI.CookMinutes(61) == "2 min", "minutes, rounded up")
+local wantTimes = {}
+for _, c in ipairs(ns.Stove.CookList()) do
+  wantTimes[#wantTimes + 1] = tostring(UI.PadSeconds(math.floor(c.n * ns.F.SecondsPerCraft(c.recipe) + 0.5)))
+end
+wantTimes = table.concat(wantTimes, ", ")
+E.crafts = {}
+E.shift = true
+cookAll.scripts.OnClick(cookAll)
+E.shift = false
+check(#E.crafts == 0, "shift-click doesn't cook")
+local box
+for _, f in ipairs(E.frames) do if f.kind == "EditBox" and f.text == wantTimes then box = f end end
+check(box and box.parent:IsVisible() and wantTimes:find("^%d+, %d+$"), "the copy box holds " .. wantTimes)
+cookAll.scripts.OnEnter(cookAll)
+check(E.TipText():find("All | %d+ min") and E.TipText():find("Shift%-click: copy"), "the tooltip: total in minutes, the hint:\n" .. E.TipText())
+E.ctrl = true
+box.scripts.OnKeyDown(box, "C")
+E.ctrl = false
+E.Advance(0.3)
+check(not box.parent:IsVisible(), "Ctrl+C closes the box")
+check(strip(foot.status.text) == "Cook times copied: " .. wantTimes, "the status: " .. strip(foot.status.text))
+check(E.Logged("cook times copied: " .. (wantTimes:gsub("%p", "%%%0"))), "logged")
 E.crafts = {}
 cookAll.scripts.OnClick(cookAll)
 local first = E.crafts[1]
@@ -575,6 +604,35 @@ check(ns.Theme.id == "thunderbluff", "picked: stays in Undercity too")
 SlashCmdList.BURGERFLIPPER("theme auto")
 check(ns.Theme.id == "undercity", "back to where you are")
 E.NoErrors("themes by city")
+
+-- 1.6.4: the footer's status line runs to what's shown on its right (it stopped at the second
+-- button even when that was hidden, and the Pay Book's and Settings' lines were cut off)
+local function StatusRight() local p = foot.status.points[#foot.status.points]; return p[1], p[2] end
+UI.ShowTab("shift"); E.Advance(0.3)
+local at, to = StatusRight()
+check(at == "RIGHT" and to == foot.buttons[1] and not foot.buttons[2]:IsShown(), "the Pay Book: to its one button")
+UI.ShowTab("settings"); E.Advance(0.3)
+at, to = StatusRight()
+check(at == "RIGHT" and to == foot and not foot.buttons[1]:IsShown(), "Settings: no buttons, to the footer's edge")
+UI.ShowTab("kitchen"); E.Advance(0.3)
+at, to = StatusRight()
+check(to == foot.buttons[2] or to == foot.note, "the Kitchen: to its buttons (or the cook time beside them)")
+-- the wages line: as wide as the Master Chef note leaves it, the short form if it still won't fit
+local sp = foot.session.points[#foot.session.points]
+check(sp[1] == "RIGHT" and sp[2] == foot.chef, "the wages line runs to the Master Chef note")
+check(foot.chef.width == #strip(foot.chef.text.text) * 6 + 4, "the note is as wide as its text")
+local realToday = ns.L.Today
+ns.L.Today = function() return { sold = 546, profit = 21578, revenue = 165840, cost = 144262, orders = 6, meat = 0, mats = 0, r = {} } end
+foot.session.width = 2000
+UI.Refresh(true)
+check(strip(foot.session.text.text):find("^Wages today: %+.*%(sold 546 for .*, cost .*%)$"), "room: all of it: " .. strip(foot.session.text.text))
+foot.session.width = 200
+UI.Refresh(true)
+check(strip(foot.session.text.text):find("^Wages today: %+.*%(546 sold%)$"), "no room: the short form: " .. strip(foot.session.text.text))
+ns.L.Today = realToday
+foot.session.width = 420
+UI.Refresh(true)
+E.NoErrors("footer fit")
 
 ---------------------------------------------------------------------------
 -- Every tab draws without errors, compact mode, slash commands

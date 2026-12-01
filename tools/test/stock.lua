@@ -237,4 +237,40 @@ local own, who = R.Shopping()
 check(#own == 2 and who == nil and select(2, F.Bonus()) == "set", "Brakka shops for his own flips")
 E.NoErrors("back on the cook")
 
+-- 1.6.4: taking mail, the meat leaves the mailbox a moment before it shows in the bags. The
+-- batches aren't trimmed in that gap (1.6.3 lost what you'd paid for good).
+RP.lots[12184] = nil
+E.Relog("Pell")
+E.OpenAH()
+E.BuyOnAH(12184, 50, 15000)          -- 300 each
+E.Add(12184, 50)
+E.CloseAH()
+E.Take(12184, 50)                    -- mailed by hand to Brakka
+Stock.Mailed("Brakka", { [12184] = 50 })
+E.now = E.now + 3600                 -- the next day: not a fresh purchase any more
+E.Relog("Brakka")
+E.inbox = { { { 12184, 50 } } }
+E.OpenMail()
+check(Stock.Total(12184) == 50, "the mail is in the mailbox: 50 paid for")
+E.inbox = {}                         -- taken: out of the mailbox...
+E.Fire("MAIL_INBOX_UPDATE")
+E.Advance(1.5)
+check(Stock.Total(12184) == 50, "...not in the bags yet: nothing trimmed")
+E.Add(12184, 50)                     -- ...and in the bags
+E.Fire("BAG_UPDATE_DELAYED")
+E.Advance(1.5)
+E.CloseMail()
+E.Advance(7)
+check(Stock.Total(12184) == 50 and Stock.Cost(12184, 50) == 300, "all 50 still at what Pell paid")
+local hist = table.concat(RP.stockLog, "\n")
+check(hist:find("Pell: 50 Raptor Flesh bought at 3s 0c each, 50 in batches")
+  and hist:find("Pell: mailed 50 Raptor Flesh to Brakka") and hist:find("Brakka: mail arrived: [^\n]*50 Raptor Flesh"),
+  "the stock history:\n" .. hist)
+-- meat really gone (sold, deleted) is still trimmed, once things settle
+E.Take(12184, 20)
+E.Fire("BAG_UPDATE_DELAYED")
+E.Advance(7)
+check(Stock.Total(12184) == 30 and RP.stockLog[#RP.stockLog]:find("20 Raptor Flesh trimmed: you hold 30"), "20 gone: trimmed")
+E.NoErrors("taking mail")
+
 io.write("stock tests passed\n")

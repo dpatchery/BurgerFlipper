@@ -22,7 +22,7 @@ ns.version = (meta and meta(ADDON, "Version")) or "1.0.0"
 -- ns.Log(level, fmt, ...): level "error" | "warn" | "info" | "debug" (debug only with /bf debug).
 -- /bf log shows the end of it in chat.
 
-local MAX_LOG = 600
+local MAX_LOG = 1500
 local preLog = {}   -- lines from before the saved variables loaded
 
 local function Str(v)
@@ -243,6 +243,7 @@ ns.DEFAULTS = {
   lots = {},           -- [itemID] = { {qty, unit, time, by} }: AH purchases still in stock, oldest first (Stock.lua)
   holdings = {},       -- [char key] = { name, bags = {[id]=n}, bank = {}, mail = {}, time }: meat each character holds
   transit = {},        -- [character name] = { [itemID] = n }: meat mailed to them, not yet seen in their mailbox
+  stockLog = {},       -- the batches' history, newest last: "12-01 08:00 Brakka: 55 Tiger Meat bought at 7s 36c each..." (Stock.lua)
   cook = nil,          -- the character the meat is mailed to (set in Settings, or the first to cook)
   recipeIDs = {},      -- [food itemID] = recipe spell ID (learned from crafting)
   craftTimes = {},     -- [recipe spell ID] = seconds per craft, measured

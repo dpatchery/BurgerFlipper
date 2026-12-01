@@ -58,9 +58,25 @@ function U.Count(id)
   return GetItemCount and GetItemCount(id, false) or 0
 end
 
+-- Free slots that can hold food and mats. A bag with a family (quiver, ammo pouch, soul bag:
+-- 1, 2, 4...) only takes its own kind of item, so its empty slots don't count.
+local lastSkipped
 function U.FreeSlots()
-  local free = 0
-  for bag = 0, BAGS do free = free + (C_Container.GetContainerNumFreeSlots(bag) or 0) end
+  local free, skipped = 0, {}
+  for bag = 0, BAGS do
+    local n, fam = C_Container.GetContainerNumFreeSlots(bag)
+    fam = tonumber(fam) or 0
+    if fam == 0 then
+      free = free + (n or 0)
+    else
+      skipped[#skipped + 1] = string.format("bag %d (family %d, %d free)", bag, fam, n or 0)
+    end
+  end
+  skipped = table.concat(skipped, ", ")
+  if skipped ~= lastSkipped then
+    lastSkipped = skipped
+    if skipped ~= "" then ns.Log("info", "bag space: not counting %s", skipped) end
+  end
   return free
 end
 

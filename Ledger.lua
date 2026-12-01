@@ -87,7 +87,9 @@ end
 function L.Spent(kind, id, count, copper)
   local d = L.Day(nil, true)
   d[kind] = (d[kind] or 0) + copper
-  ns.Log("info", "books: bought %d x %s (%d) for %s (%s)", count, U.ItemName(id), id, U.Plain(math.floor(copper + 0.5)), kind)
+  -- vendor mats aren't logged one purchase at a time (the vendor job's line says what was bought)
+  ns.Log(kind == "mats" and "debug" or "info", "books: bought %d x %s (%d) for %s (%s)", count, U.ItemName(id), id,
+    U.Plain(math.floor(copper + 0.5)), kind)
   ns.Send("LEDGER", kind, id, count, copper)
 end
 
@@ -213,28 +215,31 @@ function L.Today() return L.Period("today") end
 
 function L.IsEmpty() local t = L.Today(); return t.sold == 0 end
 
--- "Wages today: +12g 30s  (sold 120 for 30g, cost 17g 70s)"
-function L.Text(label)
+-- "Wages today: +12g 30s  (sold 120 for 30g, cost 17g 70s)"; short: "Wages today: +12g 30s  (120 sold)"
+function L.Text(label, short)
   local t = L.Today()
   label = label or ns.Text("scoreLabel")
   if t.sold == 0 then return label .. ": " .. ns.Text("scoreEmpty") end
+  if short then return label .. ": " .. ns.Signed(t.profit) .. "  " .. ns.Paint(string.format("(%d sold)", t.sold), "muted") end
   return label .. ": " .. ns.Signed(t.profit) .. "  "
     .. ns.Paint(string.format("(sold %d for %s, cost %s)", t.sold, U.Money(t.revenue), U.Money(U.Round(t.cost))), "muted")
 end
 
--- The pantry: what was spent on stock in the period, and the meat and food waiting now. The
--- spending sits here, not under Profit: buying stock isn't a loss.
+-- What was spent on stock in the period (not under Profit: buying stock isn't a loss), then the
+-- larder: the meat and food waiting now. (The spending sat under the larder before 1.6.4, which
+-- read as the cost of what's in it.)
 local function PantryLines(tip, t, which)
   local p = ns.Stock and ns.Stock.Pantry()
   local spent = t.meat + t.mats
   local meatQty, foodQty = p and p.meatQty or 0, p and p.foodQty or 0
   if spent <= 0 and meatQty == 0 and foodQty == 0 then return end
-  tip:AddLine(" ")
-  tip:AddLine(ns.Text("pantryHeading"), 1, 0.82, 0)
   if spent > 0 then
     tip:AddDoubleLine((which == "today") and "Spent on stock today" or "Spent on stock", U.Money(U.Round(spent)),
-      0.85, 0.85, 0.85, 1, 1, 1)
+      0.8, 0.8, 0.8, 1, 1, 1)
   end
+  if meatQty == 0 and foodQty == 0 then return end
+  tip:AddLine(" ")
+  tip:AddLine(ns.Text("pantryHeading"), 1, 0.82, 0)
   if meatQty > 0 then
     tip:AddDoubleLine(string.format("Meat to cook: %d", meatQty), U.Money(U.Round(p.meatCost)), 0.85, 0.85, 0.85, 1, 1, 1)
   end

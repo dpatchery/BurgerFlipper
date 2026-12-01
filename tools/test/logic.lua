@@ -159,6 +159,32 @@ E.Advance(6)
 check(P.Status() == nil, "queue done")
 E.NoErrors("queue")
 
+-- 1.6.4: the most profitable meat of the last 7 days is looked up first (the Pay Book's profit)
+local function DayAgo(n) return L.DayKey(time() - n * 86400) end
+check(not ns.db.days[DayAgo(2)] and not ns.db.days[DayAgo(3)] and not ns.db.days[DayAgo(10)], "those days are free")
+ns.db.days[DayAgo(2)] = { r = { [raptor.key] = { revenue = 900, cost = 400 } } }      -- raptor flesh: 500
+ns.db.days[DayAgo(3)] = { r = { [stew.key] = { revenue = 300, cost = 200 },           -- tiger meat: 100
+                                [omelet.key] = { revenue = 100, cost = 150 } } }       -- raptor egg: -50
+ns.db.days[DayAgo(10)] = { r = { [omelet.key] = { revenue = 99999, cost = 0 } } }     -- too old to count
+local order = P.Order({ 3685, 12202, 12184, 2589 })
+check(table.concat(order, ",") == "12184,12202,2589,3685",
+  "most profitable first, none earned after, a loss last: " .. table.concat(order, ","))
+check(table.concat(P.Order({ 2589, 117 }), ",") == "2589,117" and table.concat(P.Order({ 117, 2589 }), ",") == "117,2589",
+  "no profit either way: the order stays")
+E.silentAH = true
+before = #E.sent
+P.Check({ 3685, 12202, 12184 })
+E.Advance(0.1)
+check(E.sent[before + 1] == 12184 and P.Status() == 12184, "the raptor flesh is looked up first, got " .. tostring(E.sent[before + 1]))
+E.Advance(5.5)
+check(E.sent[before + 2] == 12202, "then the tiger meat, got " .. tostring(E.sent[before + 2]))
+E.silentAH = false
+E.Advance(6)
+check(E.sent[before + 3] == 3685 and P.Status() == nil, "the egg last")
+check(E.Logged("AH lookups queued: 12184, 12202, 3685 %(most profitable first%)"), "the log gives the order")
+ns.db.days[DayAgo(2)], ns.db.days[DayAgo(3)], ns.db.days[DayAgo(10)] = nil, nil, nil
+E.NoErrors("lookup order")
+
 -- Auctionator: the fallback while it's at most 7 days old
 local atrPrice, atrAge = {}, {}
 Auctionator = { API = { v1 = {
@@ -213,7 +239,21 @@ check(#ra.needs == 1 and ra.needs[1].qty == 5, "the raptor on its own is 5 short
 check(F.CraftableNow(omelet) == 20, "the omelet's Cook button cooks all 20")
 ns.UI.Open("kitchen", "user")
 E.Advance(1)
-check(#E.FindText("Enough Hot Spices to cook this; 25 more to cook Roast Raptor too") > 0, "the omelet's ticket: a note, not a need")
+local omNote = E.FindText("^25 more Hot Spices to cook Roast Raptor too$")[1]
+check(omNote, "the omelet's ticket: a note, not a need")
+local omHit
+for _, f in ipairs(E.frames) do if f.full and f.parent == omNote.parent then omHit = f end end
+check(omHit and omHit:IsVisible(), "the note can be hovered")
+omHit.scripts.OnEnter(omHit)
+check(E.Strip(GameTooltip.text) == "You have enough Hot Spices to cook this. To cook Roast Raptor too, you need 25 more.",
+  "the tooltip says all of it: " .. E.Strip(GameTooltip.text))
+-- 1.6.4: too long for the line (it was cut off): the shorter form, all of it on hover
+omNote.width = 230
+ns.Send("BAGS")
+E.Advance(1)
+check(E.Strip(omNote.text) == "25 more Hot Spices for other recipes", "the shorter note: " .. E.Strip(omNote.text))
+check(#omNote.text * 6 <= 230 and omHit:IsVisible(), "it fits, and the whole note is a hover away")
+omNote.width = 258
 check(#E.FindText("Mats for 25 of 30  %-  needs 5 Hot Spices") > 0, "the raptor's ticket: 5 short on its own")
 -- 1.2.2: at the Provisioner beside the fire (Undercity has such a spot), Buy doesn't take Cook away
 local function Buttons(pattern)
@@ -292,6 +332,23 @@ ns.S.keepSlots = 1
 C_Container.GetContainerNumFreeSlots = realFree
 E.CloseVendor()
 
+-- 1.6.4: a quiver, ammo pouch or soul bag only holds its own kind: its empty slots aren't room
+E.Empty()
+check(U.FreeSlots() == 80, "5 empty bags: 80 free, got " .. U.FreeSlots())
+E.family[1], E.family[2] = 2, 4      -- an ammo pouch and a soul bag
+check(U.FreeSlots() == 48, "the ammo pouch and soul bag don't count: 48, got " .. U.FreeSlots())
+check(E.Logged("bag space: not counting bag 1 %(family 2, 16 free%), bag 2 %(family 4, 16 free%)"), "the skipped bags are logged")
+E.Add(12202, 30); E.Add(159, 20)
+for _, b in ipairs({ 0, 3, 4 }) do
+  for s = 1, 16 do if not E.bags[b][s] then E.bags[b][s] = { itemID = 2589, stackCount = 1 } end end
+end
+E.OpenVendor()
+e = entry(stew)
+check(e.buy.crafts == 0 and e.buy.limit == "bag space", "the normal bags are full: no room, got " .. e.buy.crafts)
+E.CloseVendor()
+E.family[1], E.family[2] = nil, nil
+E.Empty()
+
 -- 1.2.8: bag space is each ticket's own. Room for either ticket's mats but not both: neither is cut
 -- (cooking frees room again); whichever Buy you press first takes the room.
 E.Empty()
@@ -328,6 +385,74 @@ E.CloseVendor()
 E.Empty()
 wipe(ns.db.days)
 E.NoErrors("bag space per ticket")
+
+-- 1.6.4: Do all plans the next ticket while the last one's purchases are still on their way.
+-- Their slots read as empty but aren't room: the slots kept free stay free.
+ns.S.keepSlots = 2
+E.buyLag = 0.5
+E.Empty()
+E.Add(12184, 40); E.Add(12202, 20)   -- the raptor's spices take 2 slots, the stew's mats 3
+FillBags(6)                          -- 2 kept + room for 4: not both
+E.bought = {}
+E.OpenVendor()
+V.DoAll(V.AllActions())
+E.Advance(15)
+local emptyNow = 0
+for b = 0, 4 do for s = 1, 16 do if not E.bags[b][s] then emptyNow = emptyNow + 1 end end end
+check(emptyNow >= 2, "the 2 slots kept free are still free after Do all: " .. emptyNow)
+check(E.Logged("planned again %(bag slots: 6 empty, 2 for purchases on their way, 2 kept free: room 2%)"),
+  "the second ticket's plan counted the spices on their way")
+E.CloseVendor()
+E.buyLag = nil
+ns.S.keepSlots = 1
+E.Empty()
+wipe(ns.db.days)
+check(not E.Logged("books: bought %d+ x .*%(mats%)"), "1.6.4: vendor mats aren't logged one purchase at a time")
+check(E.Logged("vendor open: %d+ items for sale, supplies for your recipes: %a+, %d+ cooking reagents %(")
+  and not E.Logged("vendor open: .*%d%.%d%dc"), "the vendor-open line has no prices")
+E.NoErrors("Do all with purchases on their way")
+
+-- 1.6.4: a purchase is booked as it reaches the bags. The vendor refuses what doesn't fit and
+-- takes no gold for it: that isn't booked.
+ns.S.keepSlots = 0
+E.buyLag = 0.5
+E.Empty()
+E.Add(12202, 20)                     -- 20 stew: 20 water (1 slot) + 40 apples (2 slots)
+E.OpenVendor()
+local stewBuy = entry(stew)
+check(stewBuy.buy and stewBuy.buy.crafts == 20, "room for all 20 when planned")
+FillBags(1)                          -- the bags fill up before Buy: room for the water only
+E.bought, E.refused = {}, {}
+local moneyBefore = E.money
+V.Buy(stewBuy)
+E.Advance(3)
+check(E.bought[159] == 20 and not E.bought[4536] and #E.refused == 2, "the water fits, the apples are refused")
+check(L.Today().mats == 20 * 5 and moneyBefore - E.money == 20 * 5, "only the water is booked: " .. L.Today().mats)
+check(V.Owned(4536) == 40, "the apples still count as on their way for now")
+E.Advance(12)
+check(V.Owned(4536) == 0, "then they're let go")
+check(E.Logged("bought 40 Shiny Red Apple, but only 0 reached the bags after 10s %(bags full%?%): the other 40 not booked"),
+  "and the log says so")
+check(L.Today().mats == 20 * 5, "still only the water booked")
+-- cooking while a purchase lands isn't a failed purchase
+E.Empty()
+E.Add(12202, 20); E.Add(159, 5)      -- 5 water from before
+wipe(ns.db.days)
+E.bought = {}
+V.Buy(entry(stew))
+E.Advance(0.3)                       -- on its way...
+E.Take(159, 5)                       -- ...while the 5 from before are cooked away
+E.Fire("BAG_UPDATE_DELAYED")
+E.Advance(12)
+check(E.bought[159] == 15 and E.bought[4536] == 40, "bought 15 water, 40 apples")
+check(L.Today().mats == 15 * 5 + 40 * 5, "everything that arrived is booked: " .. L.Today().mats)
+check(not E.Logged("Refreshing Spring Water, but only"), "no purchase taken for failed")
+E.CloseVendor()
+E.buyLag = nil
+ns.S.keepSlots = 1
+E.Empty()
+wipe(ns.db.days)
+E.NoErrors("booked on arrival")
 
 -- this vendor doesn't sell a mat
 E.Empty()
@@ -451,6 +576,8 @@ E.Add(12202, 40)
 check(Stock.Total(12202) == 40 and Stock.Cost(12202, 40) == 600, "a batch of 40 at 600")
 E.listings[12202] = {}                -- you bought every listing
 C_AuctionHouse.SendSearchQuery({ itemID = 12202 })
+check(not ns.db.ahPrices[12202].none, "1.6.4: empty results aren't sold out at once (the AH may be refilling them)")
+E.Advance(2.5)
 local p0, n0 = P.AH(12202)
 check(p0 == 600 and n0:find("^sold out, last price"), "sold out: the last price stays: " .. tostring(p0) .. " " .. tostring(n0))
 check(F.Profit(stew).profit == 230 - 600 - 15, "the Market still has a profit")
@@ -476,10 +603,19 @@ check(math.abs(c - (20 * 600 + 20 * 300 + 20 * 100) / 60) < 1e-9 and info.unboug
 E.Empty()
 E.Fire("BAG_UPDATE_DELAYED")
 E.Advance(2)
-check(Stock.Total(12202) == 20 and Stock.Cost(12202, 1) == 300, "the old 600s trimmed, the fresh 300s wait")
+check(Stock.Total(12202) == 40, "1.6.4: not trimmed the moment the bags change (the meat may be moving)")
+E.Advance(5)
+check(Stock.Total(12202) == 20 and Stock.Cost(12202, 1) == 300, "the old 600s trimmed once settled, the fresh 300s wait")
+check(E.Logged("stock Tiger Meat: 20 trimmed"), "trimmed")
+check(ns.db.stockLog[#ns.db.stockLog]:find("20 Tiger Meat trimmed: you hold 0, 20 left in batches"),
+  "the stock history says so: " .. tostring(ns.db.stockLog[#ns.db.stockLog]))
+local cookedLine
+for _, l in ipairs(ns.db.stockLog) do if l:find("Tiger Meat cooked") then cookedLine = l end end
+check(cookedLine and cookedLine:find("20 Tiger Meat cooked %(paid 6s 0c each%), 20 left in batches"),
+  "the 20 crafts are one history entry: " .. tostring(cookedLine))
 E.now = E.now + 700
 E.Fire("BAG_UPDATE_DELAYED")
-E.Advance(2)
+E.Advance(7)
 check(Stock.Total(12202) == 0 and F.Profit(stew, true).meat.unit == 100, "none held: back to the AH price")
 E.CloseAH()
 E.NoErrors("paid")
@@ -525,5 +661,40 @@ text = E.HoverItem(12202)   -- the meat
 check(text:find("Burger Flipper: Jungle Stew") and text:find("break%-even"), "meat tooltip: " .. text)
 check(E.HoverItem(2589) == "", "other items: nothing")
 E.NoErrors("tooltips")
+
+-- 1.6.4: sold out only if it truly is. Buying, the AH empties the results and refills them a
+-- moment later with the new price: the Market didn't say "sold out just now" in between.
+E.OpenAH()
+E.Advance(10)                        -- (the opening lookups done)
+E.listings[12184] = { { unitPrice = 700, quantity = 30 } }
+C_AuctionHouse.SendSearchQuery({ itemID = 12184 })
+check(ns.db.ahPrices[12184].min == 700, "700 listed")
+E.listings[12184] = {}               -- bought: the results are emptied...
+C_AuctionHouse.SendSearchQuery({ itemID = 12184 })
+E.Advance(0.5)
+check(not ns.db.ahPrices[12184].none and not select(2, P.AH(12184)):find("sold out"), "...not sold out")
+E.listings[12184] = { { unitPrice = 750, quantity = 20 } }   -- ...and filled again
+C_AuctionHouse.SendSearchQuery({ itemID = 12184 })
+E.Advance(3)
+check(ns.db.ahPrices[12184].min == 750 and not ns.db.ahPrices[12184].none, "the new price, never sold out")
+-- truly none left: sold out, once the AH says the results are all in
+E.listings[12184] = {}
+E.ahFull = false
+C_AuctionHouse.SendSearchQuery({ itemID = 12184 })
+E.Advance(2.5)
+check(not ns.db.ahPrices[12184].none, "results still coming in: not yet")
+E.ahFull = nil
+E.Advance(2.5)
+check(ns.db.ahPrices[12184].none and ns.db.ahPrices[12184].min == 750 and select(2, P.AH(12184)):find("^sold out"),
+  "all in and empty: sold out, the last price kept")
+-- an empty read, then the AH closes before the check: nothing is called sold out
+E.listings[12184] = { { unitPrice = 800, quantity = 5 } }
+C_AuctionHouse.SendSearchQuery({ itemID = 12184 })
+E.listings[12184] = {}
+C_AuctionHouse.SendSearchQuery({ itemID = 12184 })
+E.CloseAH()
+E.Advance(3)
+check(ns.db.ahPrices[12184].min == 800 and not ns.db.ahPrices[12184].none, "AH closed: no sold out from unreadable results")
+E.NoErrors("sold out only if it is")
 
 io.write("logic tests passed\n")

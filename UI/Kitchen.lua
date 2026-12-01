@@ -356,6 +356,71 @@ local function TotalCookSeconds(plan)
 end
 UI.TotalCookSeconds = TotalCookSeconds
 
+-- A total cook time in whole minutes, rounded up: "96 min".
+local function Minutes(s) return math.ceil(s / 60) .. " min" end
+UI.CookMinutes = Minutes
+
+-- Shift-click Cook all copies each dish's cook time for a timer of your own: its seconds plus
+-- 10, rounded up to the next 10 (876 -> 890, 59 -> 70). Same order as Cook all.
+local function PadSeconds(s) return math.ceil((s + 10) / 10) * 10 end
+UI.PadSeconds = PadSeconds
+
+local function CookTimesText(list)
+  local out = {}
+  for _, c in ipairs(list) do
+    out[#out + 1] = tostring(PadSeconds(math.floor(c.n * F.SecondsPerCraft(c.recipe) + 0.5)))
+  end
+  return table.concat(out, ", ")
+end
+UI.CookTimesText = CookTimesText
+
+-- An addon can't write the clipboard (CopyToClipboard is Blizzard's only), so the text goes in a
+-- box, selected: Ctrl+C copies it and closes the box; Escape or Enter closes it.
+local copyBox
+local function ShowCopyBox(parent, text)
+  if not copyBox then
+    local f = UI.Panel(parent, "panel", "panelBorder", 10)
+    f:SetSize(300, 76)
+    f:SetPoint("CENTER", parent, "CENTER", 0, 30)
+    f:SetFrameLevel(parent:GetFrameLevel() + 30)
+    f:EnableMouse(true)
+    f.label = UI.Text(f, "small", "text")
+    f.label:SetPoint("TOPLEFT", 12, -10)
+    f.label:SetWidth(276)
+    f.label:SetWordWrap(true)
+    f.label:SetText("Cook times, +10s and rounded up. Ctrl+C copies them; Escape closes.")
+    local e = CreateFrame("EditBox", nil, f, "InputBoxTemplate")
+    e:SetSize(266, 20)
+    e:SetPoint("TOPLEFT", 20, -42)
+    e:SetAutoFocus(false)
+    e:SetFontObject(UI.Font("body"))
+    e:SetScript("OnEscapePressed", ns.Wrap(function() f:Hide() end))
+    e:SetScript("OnEnterPressed", ns.Wrap(function() f:Hide() end))
+    e:SetScript("OnTextChanged", ns.Wrap(function(self, user)   -- typing can't change it
+      if user then self:SetText(f.text); self:HighlightText() end
+    end))
+    e:SetScript("OnKeyDown", ns.Wrap(function(_, key)
+      if key == "C" and IsControlKeyDown and IsControlKeyDown() then
+        ns.Log("info", "cook times copied: %s", f.text)
+        ns.After(0.1, function()
+          f:Hide()
+          UI.KitchenNote("Cook times copied: " .. f.text, "good")
+        end)
+      end
+    end))
+    f.edit = e
+    copyBox = f
+  end
+  copyBox.text = text
+  copyBox.edit:SetText(text)
+  copyBox:Show()
+  copyBox.edit:SetFocus()
+  copyBox.edit:HighlightText()
+  ns.Log("debug", "cook times to copy: %s", text)
+  return copyBox
+end
+UI.ShowCopyBox = ShowCopyBox
+
 local function MakeTicket(parent)
   local t = UI.Paper(parent, TICKET_W, TICKET_H)
   t:EnableMouse(true)
@@ -377,6 +442,13 @@ local function MakeTicket(parent)
   t.note = UI.Text(t, "ink_tiny", "inkWarn")
   t.note:SetPoint("TOPLEFT", t, "TOPLEFT", TEXT_X, -61)
   t.note:SetWidth(TICKET_W - TEXT_X - 10)
+  -- hover the note for all of it, when it had to be cut (it stops short of the Buy/Cook button)
+  t.noteHit = CreateFrame("Frame", nil, t)
+  t.noteHit:SetPoint("TOPLEFT", t.note, "TOPLEFT", 0, 1)
+  t.noteHit:SetSize(VALUE_RIGHT - TEXT_X - 4, 12)
+  t.noteHit:EnableMouse(true)
+  t.noteHit:Hide()
+  UI.Tip(t.noteHit, function(self) GameTooltip:SetText(self.full or "", 1, 1, 1, 1, true) end)
   t.sell = Line(t, -76)
   t.sellButton = t.sell.button
   t.sellButton.ticket = t
@@ -442,8 +514,28 @@ local function SharedNote(list, key)
   local names = {}
   for _, it in ipairs(list) do if #it.with > 0 then names[#names + 1] = U.ItemName(it.id) end end
   if #names == 0 then return nil end
-  if key == "sharedShort" then return ns.Text(key, U.ItemName(first.id), first.qty, Recipes(first.with)) end
+  if key == "sharedShort" then   -- the note, a shorter one if that won't fit, the whole of it for the tooltip
+    local mat = U.ItemName(first.id)
+    return ns.Text(key, first.qty, mat, Recipes(first.with)), ns.Text("sharedShorter", first.qty, mat),
+      ns.Text("sharedTip", mat, table.concat(first.with, ", "), first.qty)
+  end
   return ns.Text(key, table.concat(names, " and "))
+end
+
+-- The warning under the Buy/Cook line: one line, so a shorter form when it won't fit, and the
+-- whole of it on hover when it's shortened or still cut off.
+local function SetNote(t, full, short, tip)
+  local fs = t.note
+  fs:SetText(full or "")
+  local width = fs:GetWidth() or 0
+  local cut = full and width > 0 and (fs:GetStringWidth() or 0) > width
+  if cut and short then
+    fs:SetText(short)
+    cut = (fs:GetStringWidth() or 0) > width
+    tip = tip or full
+  end
+  t.noteHit.full = tip or full
+  t.noteHit:SetShown(full ~= nil and (cut or tip ~= nil))
 end
 
 -- Makes a button Cook: as many as the meat and supplies in your bags allow (nothing to cook:
@@ -490,6 +582,7 @@ local function FillDelivered(t, e)
     l.tag:SetText(""); l.text:SetText(""); l.value:SetText(""); l.button:Hide()
   end
   t.note:SetText("")
+  t.noteHit:Hide()
   t.worth:SetText("")
   t.autoBuy:Hide()
   t.autoSell:Hide()
@@ -525,7 +618,7 @@ local function FillTicket(t, e)
   end
 
   -- buy / cook line
-  local b, note = e.buy, nil
+  local b, note, noteShort, noteTip = e.buy, nil, nil, nil
   local bl = t.buy
   local buyTag = "COOK"
   if atVendor and b and b.crafts > 0 then
@@ -558,7 +651,7 @@ local function FillTicket(t, e)
         .. "  -  needs " .. Names(needs))
     elseif e.cookable > 0 then
       bl.text:SetText("Can cook " .. e.cookable .. "  -  mats in your bags")
-      note = SharedNote(e.shared or {}, "sharedShort")
+      note, noteShort, noteTip = SharedNote(e.shared or {}, "sharedShort")
     else
       bl.text:SetText("No meat in your bags")
     end
@@ -568,12 +661,15 @@ local function FillTicket(t, e)
   if atVendor and b and b.limit then
     note = b.limit == "bag space" and ns.Text("shortRoom", b.crafts, b.wanted)
       or ns.Text("shortfall", b.crafts, b.wanted, b.limit)   -- (more pressing than a shared mat)
+    noteShort, noteTip = nil, nil
   end
   if atVendor and e.missing then
     local m = ns.Text("notSoldHere", table.concat(e.missing, ", "))
     note = note and (note .. ". " .. m) or m
+    noteShort = noteShort and (noteShort .. ". " .. m)
+    noteTip = noteTip and (noteTip .. " " .. m .. ".")
   end
-  t.note:SetText(note or "")
+  SetNote(t, note, noteShort, noteTip)
   FitLine(bl, buyTag)
 
   -- sell line (the ticket's title already names the food)
@@ -697,10 +793,6 @@ UI.AddTab("kitchen", 2, function(panel)
   end
   tab.more = UI.Text(panel, "tiny", "muted", "RIGHT")
   tab.more:SetPoint("BOTTOMRIGHT", area, "BOTTOMRIGHT", -4, -2)
-  tab.total = UI.Text(panel, "tiny", "muted")
-  tab.total:SetPoint("BOTTOMLEFT", area, "BOTTOMLEFT", 4, -2)
-  UI.Tip(tab.total, "Cook time for every ticket's order: the crafts each can cook times its seconds a craft. "
-    .. "Your own timed runs replace the guess.")
   area:SetScript("OnMouseWheel", ns.Wrap(function(_, delta)
     tab.offset = tab.offset - delta * 2
     tab:Layout()
@@ -735,13 +827,6 @@ UI.AddTab("kitchen", 2, function(panel)
     end
     local hidden = #list - 4
     self.more:SetText(hidden > 0 and string.format("%d more: scroll", hidden) or "")
-    local total, n = 0, 0
-    for _, e in ipairs(list) do
-      local s = CookSeconds(e)
-      if s > 0 then total, n = total + s, n + 1 end
-    end
-    self.total:SetText(n > 1 and string.format("Cook time, all %d tickets: %ds", n, total)
-      or (n == 1 and string.format("Cook time: %ds", total)) or "")
   end
 
   function tab:Refresh()
@@ -773,6 +858,17 @@ UI.AddTab("kitchen", 2, function(panel)
     end
     -- otherwise nothing: the tickets and the stove say it (the line is only for what you just did)
     UI.FooterStatus(status, color)
+    -- every ticket's cook time, beside Cook all
+    local total, n = 0, 0
+    for _, e in ipairs(self.plan or {}) do
+      local s = CookSeconds(e)
+      if s > 0 then total, n = total + s, n + 1 end
+    end
+    UI.FooterNote(n > 0 and ("Cook time: " .. Minutes(total)) or nil, function()
+      GameTooltip:SetText("Cook time: " .. Minutes(total))
+      GameTooltip:AddLine(string.format("Every ticket's order (%d %s, %ds): the crafts each can cook times its "
+        .. "seconds a craft. Your own timed runs replace the guess.", n, n == 1 and "ticket" or "tickets", total), 1, 1, 1, true)
+    end)
     -- Cook all: one click a dish, the next ticket each time
     local list = Stove.CookList()
     local cur = Stove.Run()
@@ -788,6 +884,11 @@ UI.AddTab("kitchen", 2, function(panel)
         local res, msg = Stove.CookNext()
         UI.KitchenNote(msg, res and "text" or "warn")
       end,
+      onShiftClick = function()
+        local now = Stove.CookList()
+        if #now == 0 then return UI.KitchenNote("Nothing to cook with what's in your bags.", "warn") end
+        ShowCopyBox(self.area, CookTimesText(now))
+      end,
       tip = function()
         GameTooltip:SetText("Cook all")
         if #list == 0 then
@@ -801,7 +902,10 @@ UI.AddTab("kitchen", 2, function(panel)
           GameTooltip:AddDoubleLine((i == 1 and "Next: " or "Then: ") .. c.recipe.name, string.format("%d  (%ds)", c.n, s),
             1, 1, 1, 1, 1, 1)
         end
-        if #list > 1 then GameTooltip:AddDoubleLine("All", total .. "s", 1, 0.82, 0, 1, 1, 1) end
+        if #list > 1 then GameTooltip:AddDoubleLine("All", Minutes(total), 1, 0.82, 0, 1, 1, 1) end
+        if #list > 0 then
+          GameTooltip:AddLine("Shift-click: copy each dish's cook time (+10s, rounded up to 10s).", 0.7, 0.7, 0.7, true)
+        end
         GameTooltip:AddLine("The game starts a craft only from your own click, so each dish takes one click: "
           .. "this button cooks the next ticket every time. /bf cook does the same (put it in a macro).", 0.7, 0.7, 0.7, true)
         if not R.cookingOpen then

@@ -9,6 +9,11 @@
 --     you hold everywhere (you sold it, deleted it...), the oldest are trimmed to match. Fresh
 --     purchases get 10 minutes to arrive before they count against that.
 --   * Meat you didn't buy (looted, traded, from before this existed) is priced at today's AH price.
+--   * Nothing is trimmed while meat may be on the move (1.6.4): with the mailbox or bank open, or
+--     for a few seconds after the bags or the mailbox change. Taking mail, the meat leaves the
+--     mailbox a moment before it shows in the bags; trimming then lost what you'd paid for good.
+--   * ns.db.stockLog: the batches' history (bought, cooked, trimmed, mailed), kept apart from the
+--     log so a busy vendor visit can't push it out.
 --
 -- Food: what the food you cooked cost (ns.db.food[id] = { qty, cost }, an average).
 --   * Each craft adds what it made (made per craft with Master Chef's average) at what its
@@ -22,6 +27,8 @@ local S = {}
 ns.Stock = S
 
 local FRESH = 600   -- seconds a new batch has to show up in your bags or mailbox
+local SETTLE = 5    -- seconds after the bags or mailbox change before the batches are trimmed
+local HISTORY = 400 -- entries kept in ns.db.stockLog
 
 local bankOpen, mailOpen = false, false
 
@@ -61,6 +68,35 @@ end
 ns.Listen("RECIPES", function() meatCache = nil end)
 
 ---------------------------------------------------------------------------
+-- History: "12-01 08:00 Brakka: 18 Tiger Meat cooked (paid 7s 36c each), 37 left in batches"
+
+local lastCooked   -- { id, index, n, cost, t }: a run's crafts add up in one entry
+local function Note(text)
+  local h = ns.db.stockLog
+  h[#h + 1] = (date and date("%m-%d %H:%M") or "") .. " " .. tostring(ns.charName or "?") .. ": " .. text
+  local cut = #h - HISTORY
+  if cut > 0 then
+    for _ = 1, cut do table.remove(h, 1) end
+    if lastCooked then lastCooked.index = lastCooked.index - cut end
+  end
+  return #h
+end
+S.Note = Note
+
+local function NoteCooked(id, n, cost)
+  local h, now = ns.db.stockLog, time()
+  local c = lastCooked
+  if not (c and c.id == id and c.index >= 1 and c.index == #h and now - c.t < 900) then
+    c = { id = id, n = 0, cost = 0 }
+    lastCooked = c
+    c.index = Note("")
+  end
+  c.n, c.cost, c.t = c.n + n, c.cost + cost, now
+  h[c.index] = h[c.index]:gsub(": .*$", "") .. string.format(": %d %s cooked (paid %s each), %d left in batches",
+    c.n, U.ItemName(id), U.Plain(U.Round(c.cost / c.n)), S.Total(id))
+end
+
+---------------------------------------------------------------------------
 -- Batches
 
 function S.Lots(id) return ns.db.lots[id] or {} end
@@ -84,6 +120,7 @@ function S.Consume(id, n, why)
   end
   if #lots == 0 then ns.db.lots[id] = nil end
   ns.Log("debug", "stock %s: %d used (%s), %d left in batches", U.ItemName(id), n - left, why or "cooked", S.Total(id))
+  if not why and n - left > 0 then NoteCooked(id, n - left, cost) end
   return n - left, cost
 end
 
@@ -95,6 +132,7 @@ function S.Add(id, qty, total, who)
   table.insert(ns.db.lots[id], { qty = qty, unit = total / qty, time = time(), by = who or ns.charName })
   ns.Log("info", "stock %s: bought %d at %.1fc each by %s (%d in batches now)", U.ItemName(id), qty, total / qty,
     tostring(who or ns.charName), S.Total(id))
+  Note(string.format("%d %s bought at %s each, %d in batches", qty, U.ItemName(id), U.Plain(U.Round(total / qty)), S.Total(id)))
   P.Changed()
 end
 
@@ -168,6 +206,11 @@ function S.Snapshot()
     -- whatever was mailed to this character is in that count now
     if ns.db.transit[Lower(ns.charName)] then
       ns.Log("info", "stock: mail to %s arrived (in transit cleared)", ns.charName)
+      local parts = {}
+      for id, n in pairs(ns.db.transit[Lower(ns.charName)]) do
+        if Meats()[id] then parts[#parts + 1] = n .. " " .. U.ItemName(id) end
+      end
+      if #parts > 0 then Note("mail arrived: " .. table.concat(parts, ", ")) end
       ns.db.transit[Lower(ns.charName)] = nil
     end
   end
@@ -185,10 +228,24 @@ function S.Held(id)
   return n
 end
 
--- Trims the oldest batches down to what you hold (fresh purchases get time to arrive).
+-- Is meat maybe on the move? (Mailbox or bank open, or the bags/mailbox changed just now.)
+local lastMove = -100
+local function Moving()
+  return mailOpen or bankOpen or (GetTime() - lastMove) < SETTLE
+end
+local function Moved() lastMove = GetTime() end
+S.Moved = Moved
+
+-- Trims the oldest batches down to what you hold (fresh purchases get time to arrive). Not
+-- while meat may be on the move: tried again once it's settled.
+local Settled
 function S.Reconcile(id)
   local total = S.Total(id)
   if total == 0 then return end
+  if Moving() then
+    ns.Soon("stockSettled", SETTLE + 0.5, Settled)
+    return
+  end
   local fresh, now = 0, time()
   for _, l in ipairs(ns.db.lots[id] or {}) do
     if now - (l.time or 0) < FRESH then fresh = fresh + l.qty end
@@ -197,12 +254,22 @@ function S.Reconcile(id)
   if excess > 0 then
     S.Consume(id, excess, "no longer held")
     ns.Log("info", "stock %s: %d trimmed from the oldest batches (you hold %d)", U.ItemName(id), excess, S.Held(id))
+    Note(string.format("%d %s trimmed: you hold %d, %d left in batches", excess, U.ItemName(id), S.Held(id), S.Total(id)))
     P.Changed()
   end
 end
 
 function S.ReconcileAll()
-  for id in pairs(ns.db.lots) do S.Reconcile(id) end
+  local ids = {}
+  for id in pairs(ns.db.lots) do ids[#ids + 1] = id end
+  for _, id in ipairs(ids) do S.Reconcile(id) end
+end
+
+-- once things have settled: count again, then trim (or wait longer if they're still moving)
+Settled = function()
+  if Moving() then return ns.Soon("stockSettled", SETTLE + 0.5, Settled) end
+  S.Snapshot()
+  S.ReconcileAll()
 end
 
 -- Meat mailed to a character: counted as held until they open their mailbox.
@@ -215,6 +282,7 @@ function S.Mailed(to, items)
     parts[#parts + 1] = n .. " " .. U.ItemName(id)
   end
   ns.Log("info", "stock: mailed %s to %s", table.concat(parts, ", "), tostring(to))
+  Note("mailed " .. table.concat(parts, ", ") .. " to " .. tostring(to))
   S.Snapshot()
 end
 
@@ -421,12 +489,12 @@ ns.Listen("READY", function()
   S.FoodReconcileAll()
 end)
 ns.On("PLAYER_LOGOUT", function() if ns.ready then ns.Safe(S.Snapshot) end end)
-ns.On("BAG_UPDATE_DELAYED", Later)
+ns.On("BAG_UPDATE_DELAYED", function() Moved(); Later() end)
 ns.On("BANKFRAME_OPENED", function() bankOpen = true; Later() end)
-ns.On("BANKFRAME_CLOSED", function() S.Snapshot(); bankOpen = false end)
+ns.On("BANKFRAME_CLOSED", function() S.Snapshot(); bankOpen = false; Moved(); S.ReconcileAll() end)
 ns.On("MAIL_SHOW", function() mailOpen = true end)
-ns.On("MAIL_INBOX_UPDATE", function() if mailOpen then Later() end end)
-ns.On("MAIL_CLOSED", function() S.Snapshot(); mailOpen = false; S.ReconcileAll() end)
+ns.On("MAIL_INBOX_UPDATE", function() if mailOpen then Moved(); Later() end end)
+ns.On("MAIL_CLOSED", function() S.Snapshot(); mailOpen = false; Moved(); S.ReconcileAll() end)
 
 -- each successful craft takes its meat from the oldest batches, and its food carries the cost
 ns.OnUnit("UNIT_SPELLCAST_SUCCEEDED", "player", function(_, _, _, spellID)

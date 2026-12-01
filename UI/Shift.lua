@@ -68,8 +68,8 @@ local function PantryTip()
 end
 
 local COLS = {   -- x of the right edge (within the list), width, heading
-  { "crafts", 172, 44, "Cooked" },
-  { "sold", 210, 36, "Sold" },
+  { "crafts", 164, 42, "Cooked" },
+  { "sold", 210, 44, "Sold" },     -- (was 36: 5 digits were cut off)
   { "profit", 280, 68, "Profit" },
   { "each", 338, 56, "Each" },
   { "hour", 392, 52, "/hour" },
@@ -94,7 +94,7 @@ local function MakeRow(list, i)
   row.icon:SetPoint("LEFT", 2, 0)
   row.name = UI.Text(row, "small", "text")
   row.name:SetPoint("LEFT", row.icon, "RIGHT", 4, 0)
-  row.name:SetWidth(112)
+  row.name:SetWidth(96)
   row.cells = {}
   for _, c in ipairs(COLS) do
     local fs = UI.Text(row, "small", "text", "RIGHT")
@@ -198,11 +198,14 @@ UI.AddTab("shift", 4, function(panel)
   tab.crafts = StatRow(left, -169, "Cooked")
   tab.orders = StatRow(left, -186, ns.Text("ordersLabel"))
   tab.bests = StatRow(left, -203, "Records broken")
-  UI.Divider(left, -221, 10, 10)
+  -- what you bought in the period (with the other things you did in it, not in the larder: it
+  -- isn't what the larder holds)
+  tab.spent = StatRow(left, -220, "Spent on stock", "Meat and mats you bought in this period, whether "
+    .. "you've cooked and sold them since or not. It isn't a loss: what the food cost comes off the profit "
+    .. "when it sells.")
+  UI.Divider(left, -237, 10, 10)
   tab.pantryHead = UI.Text(left, "small", "heading")
-  tab.pantryHead:SetPoint("TOPLEFT", 12, -226)
-  tab.spent = StatRow(left, -242, "Spent on stock", "Meat and mats you bought in this period. It isn't a loss: its cost "
-    .. "comes off the profit when the food sells.")
+  tab.pantryHead:SetPoint("TOPLEFT", 12, -242)
   tab.meat = StatRow(left, -258, "Meat to cook", PantryTip)
   tab.food = StatRow(left, -274, "Food to sell", PantryTip)
   tab.note = UI.Text(left, "tiny", "faint")

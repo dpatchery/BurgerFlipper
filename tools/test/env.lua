@@ -376,6 +376,9 @@ function UnitName() return E.me end
 function GetRealmName() return "Emberfall" end
 E.known = {}
 function IsPlayerSpell(id) return E.known[id] or false end
+E.shift, E.ctrl = false, false
+function IsShiftKeyDown() return E.shift end
+function IsControlKeyDown() return E.ctrl end
 E.casting = false
 function UnitCastingInfo() if E.casting then return "Cooking", nil, nil, (E.T - 1) * 1000, (E.T + 2) * 1000 end end
 C_Spell = { GetSpellName = function(id) return "spell " .. id end, GetSpellTexture = function() return 1 end }
@@ -546,7 +549,20 @@ C_MerchantFrame = { GetItemInfo = function(i)
   local v = E.vendor[i]
   return v and { price = v.price * (v.bundle or 1), stackCount = v.bundle or 1, numAvailable = v.available or -1, hasExtendedCost = v.extended or false }
 end }
-E.bought, E.buyCalls = {}, {}
+E.bought, E.buyCalls, E.refused, E.pending = {}, {}, {}, {}
+-- Would n more of id fit, after the purchases still on their way?
+function E.Fits(id, n)
+  local max, room = E.stack[id] or 20, 0
+  for _, x in ipairs(E.pending) do if x.id == id then n = n + x.n end end
+  local others = 0
+  for _, x in ipairs(E.pending) do if x.id ~= id then others = others + math.ceil(x.n / (E.stack[x.id] or 20)) end end
+  for b = 0, 4 do for s = 1, 16 do
+    local it = E.bags[b][s]
+    if not it then room = room + max
+    elseif it.itemID == id then room = room + max - it.stackCount end
+  end end
+  return n <= room - others * max
+end
 function BuyMerchantItem(i, q)
   local v = E.vendor[i]
   if not E.merchantOpen then E.buyCalls[#E.buyCalls + 1] = "closed"; return end
@@ -554,10 +570,21 @@ function BuyMerchantItem(i, q)
   if (v.bundle or 1) > 1 then n = v.bundle end
   E.Check((q or 0) <= (v.maxStack or 20), "bought more than a stack in one call: " .. tostring(q))
   E.buyCalls[#E.buyCalls + 1] = n
+  -- like the server: what doesn't fit is refused ("Inventory is full") and costs nothing
+  if not E.Fits(v.id, n) then
+    E.refused[#E.refused + 1] = n
+    E.Fire("UI_ERROR_MESSAGE", 3, "Inventory is full.")
+    return
+  end
   E.bought[v.id] = (E.bought[v.id] or 0) + n
   E.money = E.money - v.price * n
   if (E.buyLag or 0) > 0 then
-    C_Timer.After(E.buyLag, function() E.Add(v.id, n); E.Fire("BAG_UPDATE_DELAYED") end)
+    E.pending[#E.pending + 1] = { id = v.id, n = n }
+    local p = E.pending[#E.pending]
+    C_Timer.After(E.buyLag, function()
+      for i, x in ipairs(E.pending) do if x == p then table.remove(E.pending, i) end end
+      E.Add(v.id, n); E.Fire("BAG_UPDATE_DELAYED")
+    end)
   else
     E.Add(v.id, n)
   end
@@ -598,6 +625,7 @@ C_AuctionHouse = {
     end
   end,
   GetNumCommoditySearchResults = function(id) return #(shown[id] or E.listings[id] or {}) end,
+  HasFullCommoditySearchResults = function() return E.ahFull ~= false end,   -- E.ahFull = false: still coming in
   GetCommoditySearchResultInfo = function(id, i) return (shown[id] or E.listings[id] or {})[i] end,
   GetNumItemSearchResults = function(key) return #(E.itemListings[key.itemID] or {}) end,
   GetItemSearchResultInfo = function(key, i) return E.itemListings[key.itemID][i] end,
